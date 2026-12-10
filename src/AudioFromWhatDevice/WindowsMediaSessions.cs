@@ -91,7 +91,8 @@ internal static class WindowsMediaApps
         appUserModelId.Contains("Microsoft.YourPhone", StringComparison.OrdinalIgnoreCase) ? MediaOrigin.Phone : MediaOrigin.ThisPc;
 
     // A readable name from the app user model ID: "Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
-    // "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "MSEdge", or a hash for some desktop apps.
+    // "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "MSEdge", a hash for some desktop apps,
+    // "Comet.QS4PLG7L36JTSDVSNQ5M67CPU.UserData.Profile1" for a browser profile, "com.squirrel.slack.slack".
     public static string Name(string appUserModelId)
     {
         var id = appUserModelId.Trim();
@@ -102,7 +103,11 @@ internal static class WindowsMediaApps
         var bang = id.IndexOf('!');
         // Packaged app: the package name, without publisher prefix and hash.
         if (bang > 0) id = id[..bang].Split('_')[0].Split('.')[^1];
-        return id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? id[..^4] : id;
+        else if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) id = id[..^4];
+        else if (id.Split('.', StringSplitOptions.RemoveEmptyEntries) is { Length: > 1 } parts)
+            // Dotted desktop IDs lead with the app, unless written like a domain, which ends with it.
+            id = parts[0].ToLowerInvariant() is "com" or "org" or "net" or "io" ? parts[^1] : parts[0];
+        return id.Length > 24 ? id[..23] + "…" : id;
     }
 
     private static readonly (string Marker, string Name)[] Known =

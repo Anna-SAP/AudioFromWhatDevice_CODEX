@@ -22,10 +22,13 @@ internal sealed record MediaSession(string Key, MediaOrigin Origin, string Sourc
         get
         {
             var track = string.Join(" — ", new[] { Title, Artist }.Where(part => !string.IsNullOrWhiteSpace(part)));
-            if (track.Length > 44) track = track[..43] + "…";
             return (Origin == MediaOrigin.Phone ? "手机 · " : "本机 · ") + Source + (track.Length > 0 ? " · " + track : "");
         }
     }
+
+    // The label cut to a display width, for a menu line. Episode titles run to a full sentence, and
+    // one long line would stretch the whole menu across the screen.
+    public string ShortLabel(int width = 60) => MediaControl.Fit(Label, width);
 }
 
 internal enum PhoneLink { Checking, Off, NoServer, NoDevice, Unauthorized, Offline, Connected }
@@ -90,6 +93,25 @@ internal static class MediaControl
         var containers = matches.Select(device => device.ContainerId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return matches.Length == 1 || matches.Length > 1 && containers is [not null] ? matches[0].Id : null;
     }
+
+    // Width in menu columns: a CJK character takes two. Longer text ends in an ellipsis.
+    public static string Fit(string text, int width)
+    {
+        if (Width(text) <= width) return text;
+        var used = 0;
+        var kept = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            var size = rune.IsAscii ? 1 : 2;
+            // The last two columns are the ellipsis.
+            if (used + size > width - 2) break;
+            used += size;
+            kept += rune.Utf16SequenceLength;
+        }
+        return text[..kept].TrimEnd(' ', '·', '—') + "…";
+    }
+
+    private static int Width(string text) => text.EnumerateRunes().Sum(rune => rune.IsAscii ? 1 : 2);
 
     // "耳机 (OWS Pro)" on Windows and "OWS Pro" on the phone are the same device.
     private static string Normalize(string name) => string.Concat(name.EnumerateRunes()
