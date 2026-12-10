@@ -31,11 +31,14 @@ if ($trayResult.Error -or @($trayResult.Devices | Where-Object Error).Count -gt 
 $badges = @(Get-Content ($trayFile + '.badges.json') -Raw | ConvertFrom-Json)
 if ($badges.Count -ne 1 -or @($badges | Where-Object { [string]::IsNullOrWhiteSpace($_.Text) }).Count -gt 0) { throw 'Expected exactly one named tray badge.' }
 if (-not (Test-Path -LiteralPath ($trayFile + '.png'))) { throw 'Tray visual preview is missing.' }
+$media = Get-Content -LiteralPath ($trayFile + '.media.json') -Raw | ConvertFrom-Json
+$phonePlaying = @($media.Sessions | Where-Object { $_.Origin -eq 'Phone' -and $_.IsPlaying -and $_.ViaBluetooth -ne $false }).Count -gt 0
 $available = @($trayResult.Devices | Where-Object IsAvailable)
 $playing = @($available | Where-Object { $_.Activity -in @('Signal', 'Recent') })
 $selected = @($available | Where-Object { $_.Id -eq $badges[0].Id })
 $selectedDevice = $null
 if ($available.Count -gt 0) {
+    if ([bool]$badges[0].PhonePlaying -ne $phonePlaying) { throw 'Tray phone-playback mark does not match the media sessions.' }
     if ($selected.Count -ne 1 -or $badges[0].Text -in @('', '—', '!')) { throw 'Single icon must identify an available device.' }
     $selectedDevice = $selected[0]
     $expectedColor = if ($selectedDevice.IsBluetooth) { '#4169E1' } else { '#12704A' }
@@ -45,13 +48,15 @@ if ($available.Count -gt 0) {
     if ($badges[0].Battery -ne $selectedDevice.Battery) { throw 'Tray battery gauge does not match the selected device.' }
     $candidates = if ($playing.Count -gt 0) { $playing } else { $available }
     if ($selectedDevice.Id -notin $candidates.Id) { throw 'Single tray icon did not prioritize real audio output.' }
-    if ($trayResult.DefaultOutputId -in $candidates.Id -and $selectedDevice.Id -ne $trayResult.DefaultOutputId) {
+    # With no PC output, a headset the phone is playing through is shown ahead of an idle default.
+    $phoneHeadset = $phonePlaying -and $playing.Count -eq 0 -and $selectedDevice.IsBluetooth -and $badges[0].Description.Contains('正在播放手机内容')
+    if (-not $phoneHeadset -and $trayResult.DefaultOutputId -in $candidates.Id -and $selectedDevice.Id -ne $trayResult.DefaultOutputId) {
         throw 'Expected the default device among equally eligible endpoints.'
     }
 }
-if ($RequireIdleSelection -and ($playing.Count -ne 0 -or $null -eq $selectedDevice -or
+if ($RequireIdleSelection -and ($playing.Count -ne 0 -or $phonePlaying -or $null -eq $selectedDevice -or
     $selectedDevice.Id -ne $trayResult.DefaultOutputId)) {
-    throw 'Idle verification requires no playback and a single named default device badge.'
+    throw 'Idle verification requires no playback, on this PC or a phone, and a single named default device badge.'
 }
 if ($ExpectedDisplayedEndpointId -and $badges[0].Id -ne $ExpectedDisplayedEndpointId) {
     throw 'Displayed endpoint differs from the expected real device.'
@@ -84,6 +89,8 @@ foreach ($marker in @('Detected Single-File app bundle', 'Using internal fxr', '
     TrayBadgeTexts = @($badges | ForEach-Object Text)
     TrayBadgeColors = @($badges | ForEach-Object BackgroundColor)
     TrayBadgeBattery = @($badges | ForEach-Object Battery)
+    PhoneStatus = $media.Phone.State
+    MediaSessions = @($media.Sessions | ForEach-Object { "$($_.Origin) $($_.Source) $(if ($_.IsPlaying) { 'playing' } else { 'paused' })" })
     BluetoothHardwareChecked = [bool]$ExpectedBluetoothEndpointId
     SpeakerHardwareChecked = [bool]$ExpectedSpeakerEndpointId
     TrayPreview = $trayFile + '.png'

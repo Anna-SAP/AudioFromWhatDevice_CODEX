@@ -5,5 +5,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../../src/AudioFromWhatDevice/ActivityState.cs" Link="ActivityState.cs" /><Compile Include="../../src/AudioFromWhatDevice/TrayLabels.cs" Link="TrayLabels.cs" /><Compile Include="../../src/AudioFromWhatDevice/BluetoothDeviceDetector.cs" Link="BluetoothDeviceDetector.cs" /><Compile Include="../../src/AudioFromWhatDevice/StartupRegistration.cs" Link="StartupRegistration.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/AudioFromWhatDevice/ActivityState.cs" Link="ActivityState.cs" /><Compile Include="../../src/AudioFromWhatDevice/TrayLabels.cs" Link="TrayLabels.cs" /><Compile Include="../../src/AudioFromWhatDevice/BluetoothDeviceDetector.cs" Link="BluetoothDeviceDetector.cs" /><Compile Include="../../src/AudioFromWhatDevice/StartupRegistration.cs" Link="StartupRegistration.cs" /><Compile Include="../../src/AudioFromWhatDevice/MediaPlayback.cs" Link="MediaPlayback.cs" /><Compile Include="../../src/AudioFromWhatDevice/AndroidDebugBridge.cs" Link="AndroidDebugBridge.cs" /><Compile Include="../../src/AudioFromWhatDevice/WindowsMediaSessions.cs" Link="WindowsMediaSessions.cs" /></ItemGroup>
 </Project>

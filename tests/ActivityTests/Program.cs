@@ -174,6 +174,195 @@ Check(TrayPalette.BatteryHex(100) == "#FFFFFF" && TrayPalette.BatteryHex(21) == 
 Check(BluetoothDeviceDetector.ReadBatteryLevels().Values.All(level => level is >= 0 and <= 100),
     "Live battery levels are percentages");
 
+// What an Android 14 phone prints for `dumpsys media_session` while NetEase plays and YouTube is paused.
+var sessionsReport = """
+    MEDIA SESSION SERVICE (dumpsys media_session)
+
+    5 sessions listeners.
+    Global priority session is null
+    User Records:
+    Record for full_user=0
+      Media button session is com.netease.cloudmusic/MusicSession (userId=0)
+      Sessions Stack - have 3 sessions:
+        MusicSession com.netease.cloudmusic/MusicSession (userId=0)
+          ownerPid=8123, ownerUid=10321, userId=0
+          package=com.netease.cloudmusic
+          launchIntent=PendingIntent{9a3b1c7: PendingIntentRecord{5d0c2f4 com.netease.cloudmusic startActivity}}
+          mediaButtonReceiver=MBR {pi=PendingIntent{e1f: PendingIntentRecord{a2 com.netease.cloudmusic broadcastIntent}}, type=1}
+          active=true
+          flags=3
+          rating type=0
+          controllers: 4
+          state=PlaybackState {state=PLAYING(3), position=45123, buffered position=0, speed=1.0, updated=98765432, actions=3895, custom actions=[], active item id=-1, error=null}
+          audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x800 tags= bundle=null
+          volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+          metadata: size=9, description=晴天, 周杰伦, 叶惠美
+          queueTitle=null, size=0
+        YouTube playerlib com.google.android.youtube/YouTube playerlib (userId=0)
+          ownerPid=9001, ownerUid=10188, userId=0
+          package=com.google.android.youtube
+          active=true
+          state=PlaybackState {state=PAUSED(2), position=1000, buffered position=0, speed=0.0, updated=5, actions=823, custom actions=[], active item id=-1, error=null}
+          metadata: size=5, description=Rock, Paper, Scissors, Some Channel, null
+        Stale com.example.old/Stale (userId=0)
+          package=com.example.old
+          active=false
+          state=PlaybackState {state=PLAYING(3), position=0, buffered position=0, speed=1.0, updated=1, actions=0, custom actions=[], active item id=-1, error=null}
+          metadata: size=0, description=null
+    """;
+var parsed = AndroidMedia.ParseSessions(sessionsReport);
+Check(parsed.Length == 2 && parsed[0] is { Package: "com.netease.cloudmusic", Playing: true, Title: "晴天", Artist: "周杰伦" },
+    "The playing phone session is read with its title and artist");
+Check(parsed[1] is { Package: "com.google.android.youtube", Playing: false, Title: "Rock, Paper, Scissors, Some Channel", Artist: null },
+    "A paused session is not playing, and commas in a title do not invent an artist");
+// Android 11 prints the bare state number and has no description yet.
+var olderReport = "    package=com.spotify.music\n      active=true\n      state=PlaybackState {state=3, position=7, buffered position=0, speed=1.0, updated=2, actions=1, custom actions=[], active item id=-1, error=null}\n      metadata: size=0, description=null\n" +
+    "    package=org.videolan.vlc\n      active=true\n      state=PlaybackState {state=6, position=0, buffered position=0, speed=1.0, updated=2, actions=1, custom actions=[], active item id=-1, error=null}\n" +
+    "    package=com.example.idle\n      active=true\n      state=null\n";
+var older = AndroidMedia.ParseSessions(olderReport);
+Check(older.Length == 2 && older[0] is { Package: "com.spotify.music", Playing: true, Title: null } && older[1].Playing,
+    "Older state format is read, buffering counts as playing, a session without state is skipped");
+Check(AndroidMedia.ParseSessions("").Length == 0 && AndroidMedia.ParseSessions("error: closed").Length == 0, "No report means no sessions");
+
+var bluetoothRoute = """
+    - STREAM_MUSIC:
+       Muted: false
+       Muted Internally: false
+       Min: 0
+       Max: 25
+       streamVolume:14
+       Current: 2 (speaker): 9, 80 (bt_a2dp): 14, 40000000 (default): 9
+       Devices: bt_a2dp(80)
+       Volume Group: AUDIO_STREAM_MUSIC
+    - STREAM_ALARM:
+       Muted: false
+       Devices: speaker(2)
+    --
+      [DeviceInfo: type:0x80 (bt_a2dp) name:OWS Pro addr:XX:XX:XX:XX:5C:1A identity addr: codec: 2000000 group:-1 peer addr: peer identity addr: disabled modes: {}]
+      [DeviceInfo: type:0x4 (headset) name:Wired addr: identity addr: codec: 0 group:-1 peer addr: peer identity addr: disabled modes: {}]
+    """;
+var route = AndroidMedia.ParseRoute(bluetoothRoute);
+Check(route.ViaBluetooth == true && route.Names is ["OWS Pro"], "Music routed to Bluetooth names the headset, not other connected outputs");
+var speakerRoute = AndroidMedia.ParseRoute("- STREAM_MUSIC:\n   Muted: false\n   Devices: speaker\n- STREAM_ALARM:\n   Devices: bt_a2dp\n  [DeviceInfo: type:0x80 (bt_a2dp) name:OWS Pro addr:00:11 codec: 0]");
+Check(speakerRoute.ViaBluetooth == false && speakerRoute.Names.Length == 0, "Music on the phone's own speaker is not Bluetooth playback, in the older format too");
+Check(AndroidMedia.ParseRoute("- STREAM_MUSIC:\n   Devices: bt_sco_hs(20)").ViaBluetooth == false, "A call link is not media output");
+Check(AndroidMedia.ParseRoute("- STREAM_MUSIC:\n   Devices: speaker(2), ble_headset(20000000)\n [DeviceInfo: type:0x20000000 (ble_headset) name:Buds LE addr:x").Names is ["Buds LE"],
+    "LE Audio output counts, also when the sound is duplicated");
+Check(AndroidMedia.ParseRoute("").ViaBluetooth is null && AndroidMedia.ParseRoute("/system/bin/sh: grep: not found").ViaBluetooth is null,
+    "An unreadable routing report leaves the route unknown rather than guessed");
+
+var adbDevices = AdbClient.ParseDevices("R58M12ABCDE          device product:o1sxxx model:SM_G991B device:o1s transport_id:3\n" +
+    "192.168.1.23:5555      unauthorized transport_id:4\nemulator-5554 offline\n\n");
+Check(adbDevices.Length == 3 && adbDevices[0] is { Serial: "R58M12ABCDE", State: "device", Model: "SM G991B" } &&
+    adbDevices[1] is { Serial: "192.168.1.23:5555", State: "unauthorized", Model: null } && adbDevices[2].State == "offline",
+    "ADB device list is read with state and model");
+var phoneOutput = sessionsReport + "\r\n" + AndroidMedia.Separator + "\r\n" + bluetoothRoute.Replace("\n", "\r\n");
+var phoneSession = AndroidMedia.ToSession(adbDevices[0], phoneOutput)!;
+Check(phoneSession is { Key: "adb:R58M12ABCDE", Origin: MediaOrigin.Phone, IsPlaying: true, ViaBluetooth: true, Title: "晴天" } &&
+    phoneSession.BluetoothNames is ["OWS Pro"] && phoneSession.Label == "手机 · SM G991B · 网易云音乐 · 晴天 — 周杰伦",
+    "One phone poll yields the playing app, the track and the Bluetooth output");
+Check(AndroidMedia.ToSession(adbDevices[0], olderReport) is { IsPlaying: true, ViaBluetooth: null, Source: "SM G991B · Spotify" },
+    "Without a routing report the phone session is still controllable");
+Check(AndroidMedia.ToSession(adbDevices[0], AndroidMedia.Separator + "\n" + bluetoothRoute) is null, "A phone with no media session offers nothing to pause");
+Check(AndroidMedia.KeyCommand(true).EndsWith("input keyevent 127") && AndroidMedia.KeyCommand(false).EndsWith("input keyevent 126") &&
+    AndroidMedia.KeyCommand(true).Contains("dispatch pause") && AndroidMedia.KeyCommand(false).Contains("dispatch play "),
+    "Pause and play are sent as discrete keys, never as a toggle that could start playback");
+Check(AndroidMedia.AppName("com.spotify.music") == "Spotify" && AndroidMedia.AppName("com.unknown.player") == "com.unknown.player", "Unknown apps keep their package name");
+
+var localPlaying = new MediaSession("win:Spotify.exe", MediaOrigin.ThisPc, "Spotify", true);
+var localPaused = new MediaSession("win:MSEdge", MediaOrigin.ThisPc, "Edge", false);
+MediaSnapshot Media(params MediaSession[] sessions) => new(sessions, new(PhoneLink.Connected, "SM G991B"));
+var everything = MediaControl.Primary(Media(localPaused, localPlaying, phoneSession));
+Check(everything.Pause && everything.Targets.Select(t => t.Key).SequenceEqual(["adb:R58M12ABCDE", "win:Spotify.exe"]),
+    "One click pauses the phone and this PC together, and leaves paused sessions alone");
+var phonePaused = phoneSession with { IsPlaying = false };
+Check(MediaControl.Primary(Media(localPaused, phonePaused)).Targets.Length == 0,
+    "With nothing playing, one click never starts playback the user did not pause from here");
+var resume = MediaControl.Primary(Media(localPaused, phonePaused) with { PausedHere = ["adb:R58M12ABCDE"] });
+Check(!resume.Pause && resume.Targets is [{ Key: "adb:R58M12ABCDE" }], "Resume brings back exactly what was paused from here");
+Check(MediaControl.Primary(Media(localPlaying with { CanPause = false })).Targets.Length == 0, "A session that cannot be paused is not a target");
+Check(MediaControl.Primary(MediaSnapshot.Empty).Targets.Length == 0, "No sessions, nothing to do");
+
+// The reported case: the headset is the idle Windows default while the phone plays through it.
+var owsPro = bluetooth with { Name = "耳机 (OWS Pro)", Battery = 90 };
+var owsLabels = new Dictionary<string, string>(connectionLabels) { [owsPro.Id] = "OP" };
+var withPhone = connected with { Devices = [speaker, owsPro, virtualDevice] };
+TrayBadge WithMedia(MonitorSnapshot snapshot, MediaSnapshot media, string? previous = null) => TrayPresentation.Build(snapshot, false, owsLabels, previous, media);
+var phoneBadge = WithMedia(withPhone, Media(phoneSession));
+Check(phoneBadge.Id == owsPro.Id && phoneBadge.PhonePlaying && phoneBadge.Battery == 90 && phoneBadge.Kind == TrayBadgeKind.Bluetooth,
+    "Phone playback through the default headset is flagged on its badge");
+Check(phoneBadge.Description == "电量 90% · 耳机 (OWS Pro) · 正在播放手机内容 · 系统默认" && !phoneBadge.Description.Contains("未检测到信号"),
+    "The headset playing phone audio is no longer described as having no signal");
+Check($"{phoneBadge.Text} · {phoneBadge.Description}".Length <= 63, "The phone playback tooltip fits without truncation");
+Check(MediaControl.PhoneOutputEndpoint(Media(phoneSession), withPhone.Devices) == owsPro.Id, "The phone's output name identifies the Windows endpoint");
+var nonDefaultHeadset = WithMedia(withPhone with { DefaultOutputId = speaker.Id }, Media(phoneSession));
+Check(nonDefaultHeadset.Id == owsPro.Id && nonDefaultHeadset.Description == "电量 90% · 耳机 (OWS Pro) · 正在播放手机内容",
+    "With no PC output, the headset the phone plays through outranks an idle default speaker and is not called a fallback");
+var pcOnSpeaker = withPhone with { DefaultOutputId = speaker.Id, Devices = [speaker with { Activity = Activity.Signal }, owsPro, virtualDevice] };
+var pcBadge = WithMedia(pcOnSpeaker, Media(phoneSession));
+Check(pcBadge.Id == speaker.Id && pcBadge.PhonePlaying && pcBadge.Description.StartsWith("手机蓝牙播放中 · "),
+    "Real PC output keeps the icon, and the tooltip still leads with the phone playback");
+var bothOnHeadset = WithMedia(withPhone with { Devices = [speaker, owsPro with { Activity = Activity.Signal }, virtualDevice] }, Media(phoneSession));
+Check(bothOnHeadset.Description.StartsWith("手机蓝牙播放中 · 电量 90% · ") && bothOnHeadset.Description.Contains("正在输出"),
+    "PC output measured on the headset is reported as such, with the phone noted");
+Check(MediaControl.Status(owsPro with { Activity = Activity.Muted }, owsPro.Id) == "正在播放手机内容" &&
+    MediaControl.Status(owsPro with { Activity = Activity.Unavailable, Error = "failed" }, owsPro.Id) == "暂不可读" &&
+    MediaControl.Status(owsPro, speaker.Id) == owsPro.Status, "Phone playback replaces only an idle, readable status of the matching endpoint");
+var pausedBadge = WithMedia(withPhone, Media(phonePaused));
+Check(!pausedBadge.PhonePlaying && pausedBadge.Description == "电量 90% · 耳机 (OWS Pro) · 已连接 · 未检测到信号 · 系统默认",
+    "A paused phone leaves the badge exactly as before");
+Check(TrayPresentation.Build(withPhone, false, owsLabels).Description == pausedBadge.Description && !TrayPresentation.Build(withPhone, false, owsLabels).PhonePlaying,
+    "Without media information the badge is unchanged");
+var onPhoneSpeaker = phoneSession with { ViaBluetooth = false, BluetoothNames = [] };
+Check(!WithMedia(withPhone, Media(onPhoneSpeaker)).PhonePlaying && MediaControl.PhoneOutputEndpoint(Media(onPhoneSpeaker), withPhone.Devices) is null,
+    "A phone playing on its own speaker is not attributed to the headset");
+Check(MediaControl.Primary(Media(onPhoneSpeaker)).Targets.Length == 1, "A phone playing on its own speaker can still be paused");
+var unknownRoute = phoneSession with { ViaBluetooth = null, BluetoothNames = [] };
+var unknownBadge = WithMedia(withPhone with { DefaultOutputId = speaker.Id }, Media(unknownRoute));
+Check(unknownBadge.Id == speaker.Id && unknownBadge.PhonePlaying && unknownBadge.Description.StartsWith("手机播放中 · "),
+    "A phone with an unknown route is flagged without claiming a headset");
+var otherHeadset = phoneSession with { BluetoothNames = ["Car Stereo"] };
+Check(MediaControl.PhoneOutputEndpoint(Media(otherHeadset), withPhone.Devices) is null && WithMedia(withPhone, Media(otherHeadset)).Description.StartsWith("手机蓝牙播放中 · 电量 90% · 耳机 (OWS Pro) · 已连接"),
+    "A phone playing through a different Bluetooth device does not relabel this headset");
+var twin = owsPro with { Id = "endpoint-twin" };
+Check(MediaControl.PhoneOutputEndpoint(Media(phoneSession), [speaker, owsPro, twin]) is null, "Two headsets of the same name stay unattributed");
+Check(MediaControl.PhoneOutputEndpoint(Media(phoneSession), [twin with { ContainerId = "C1" }, owsPro with { ContainerId = "c1" }]) == owsPro.Id,
+    "Two endpoints of one physical headset resolve to one of them, deterministically");
+Check(MediaControl.PhoneOutputEndpoint(Media(phoneSession), [owsPro with { IsBluetooth = false }]) is null &&
+    MediaControl.PhoneOutputEndpoint(Media(phoneSession), [owsPro with { IsAvailable = false }]) is null &&
+    MediaControl.PhoneOutputEndpoint(Media(phoneSession with { BluetoothNames = ["OP"] }), [owsPro]) is null,
+    "Only a connected Bluetooth endpoint with a distinctive name can match");
+Check(TrayPresentation.Build(withPhone, true, owsLabels, null, Media(phoneSession)) is { Kind: TrayBadgeKind.Warning, PhonePlaying: false },
+    "Stale audio data shows the warning, not phone playback");
+
+Check(WindowsMediaApps.Name("Spotify.exe") == "Spotify" && WindowsMediaApps.Name("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") == "SpotifyMusic" &&
+    WindowsMediaApps.Name("MSEdge") == "Edge" && WindowsMediaApps.Name("308046B0AF4A39CB") == "Firefox" && WindowsMediaApps.Name("") == "未知应用",
+    "Windows session sources get readable names");
+Check(WindowsMediaApps.Origin("Microsoft.YourPhone_8wekyb3d8bbwe!App") == MediaOrigin.Phone && WindowsMediaApps.Origin("Spotify.exe") == MediaOrigin.ThisPc,
+    "Only Phone Link sessions count as phone playback among Windows sessions");
+
+var optionsFile = Path.Combine(Path.GetTempPath(), "AudioFromWhatDevice-settings-test-" + Guid.NewGuid().ToString("N") + ".json");
+try
+{
+    var options = new AppSettings(optionsFile);
+    Check(options.AndroidPlayback && options.AndroidAddress is null, "Phone detection is on by default with no address");
+    options.Save(true, " 192.168.1.23:5555 ");
+    Check(new AppSettings(optionsFile) is { AndroidPlayback: true, AndroidAddress: "192.168.1.23:5555" }, "The phone address survives a restart");
+    options.Save(false, "");
+    Check(new AppSettings(optionsFile) is { AndroidPlayback: false, AndroidAddress: null }, "Turning phone detection off persists");
+    var rejected = false;
+    try { options.Save(true, "192.168.1.23:5555; reboot"); } catch (ArgumentException) { rejected = true; }
+    Check(rejected && options.AndroidAddress is null, "Text that is not an address is never stored or sent to ADB");
+    Check(AppSettings.IsAddress("pixel-7.lan:5555") && !AppSettings.IsAddress("192.168.1.23") && !AppSettings.IsAddress("192.168.1.23:0") &&
+        !AppSettings.IsAddress(":5555") && !AppSettings.IsAddress("a b:5555"), "Addresses need a host and a valid port");
+    File.WriteAllText(optionsFile, "{ not json");
+    Check(new AppSettings(optionsFile).AndroidPlayback, "A damaged settings file falls back to defaults");
+}
+finally { if (File.Exists(optionsFile)) File.Delete(optionsFile); }
+// Talks to this machine's ADB server when one runs; a machine without it simply has no phones.
+try { Check(AdbClient.Devices(1500).All(device => device.Serial.Length > 0), "Live ADB device list is well formed"); }
+catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException) { Check(true, "No ADB server on this machine"); }
+
 Check(StartupRegistration.Targets("\"C:\\Apps\\Audio.exe\"", @"C:\Apps\Audio.exe"), "Quoted Run command starts this copy");
 Check(StartupRegistration.Targets(@" c:\apps\AUDIO.EXE ", @"C:\Apps\Audio.exe"), "Unquoted Run command matches regardless of case");
 Check(StartupRegistration.Targets("\"C:\\Apps\\Audio.exe\" --tray", @"C:\Apps\Audio.exe"), "Arguments do not change the started copy");
@@ -205,4 +394,4 @@ try
     Check(!registration.IsEnabled, "Disabling removes the entry and can be repeated");
 }
 finally { Registry.CurrentUser.DeleteSubKeyTree(startupKey, throwOnMissingSubKey: false); }
-Console.WriteLine($"PASS: {count} activity, identity, single-tray selection, battery, saved-label and start-on-boot checks");
+Console.WriteLine($"PASS: {count} activity, identity, single-tray selection, battery, phone-playback, saved-label and start-on-boot checks");

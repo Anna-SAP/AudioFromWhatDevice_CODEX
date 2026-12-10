@@ -12,9 +12,13 @@ internal static class Program
         if (args.Length == 2 && args[0] == "--probe")
         {
             using var monitor = new AudioMonitor();
+            using var media = new MediaMonitor(new AppSettings());
             Thread.Sleep(1800);
             var snapshot = monitor.Latest;
             WriteSnapshot(args[1], snapshot);
+            // Starting the ADB server for the first time can take a few seconds more.
+            for (var wait = 0; wait < 20000 && media.Latest.Phone.State == PhoneLink.Checking; wait += 100) Thread.Sleep(100);
+            WriteJson(args[1] + ".media.json", media.Latest);
             return snapshot.Error is null && snapshot.Devices.All(d => d.Error is null) ? 0 : 1;
         }
 
@@ -31,10 +35,13 @@ internal static class Program
         return 0;
     }
 
-    internal static void WriteSnapshot(string path, MonitorSnapshot snapshot)
+    internal static void WriteSnapshot(string path, MonitorSnapshot snapshot) => WriteJson(path, snapshot);
+
+    internal static void WriteJson<T>(string path, T value)
     {
-        var options = new JsonSerializerOptions { WriteIndented = true };
+        // Track titles are mostly non-ASCII; keep them readable in the diagnostic file.
+        var options = new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         options.Converters.Add(new JsonStringEnumConverter());
-        File.WriteAllText(Path.GetFullPath(path), JsonSerializer.Serialize(snapshot, options));
+        File.WriteAllText(Path.GetFullPath(path), JsonSerializer.Serialize(value, options));
     }
 }
