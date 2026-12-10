@@ -100,12 +100,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         var action = MediaControl.Primary(playback);
         if (action.Targets.Length > 1)
-            menu.Items.Add((action.Pause ? "⏸ 全部暂停" : "▶ 继续播放") + $"（{action.Targets.Length} 项）", null, (_, _) => media.Toggle());
+            menu.Items.Add((action.Pause ? "‖ 全部暂停" : "▶ 继续播放") + $"（{action.Targets.Length} 项）", null, (_, _) => media.Toggle());
         foreach (var session in playback.Sessions.Take(8))
         {
             // "&" would otherwise underline the next character of a track title.
-            var item = new ToolStripMenuItem(((session.IsPlaying ? "⏸ 暂停 · " : "▶ 播放 · ") + session.Label).Replace("&", "&&"))
-                { Enabled = session.IsPlaying ? session.CanPause : session.CanPlay };
+            var item = new ToolStripMenuItem(((session.IsPlaying ? "‖ 暂停 · " : "▶ 播放 · ") + session.ShortLabel()).Replace("&", "&&"))
+                { Enabled = session.IsPlaying ? session.CanPause : session.CanPlay, ToolTipText = session.Label };
             item.Click += (_, _) => media.Toggle(session.Key);
             menu.Items.Add(item);
         }
@@ -235,7 +235,7 @@ internal sealed class DeviceWindow : Form
     private readonly Dictionary<string, ListViewItem> rows = new(StringComparer.Ordinal);
     private MonitorSnapshot snapshot = MonitorSnapshot.Initial;
     private MediaSnapshot playback = MediaSnapshot.Empty;
-    private readonly Button playbackButton = new() { AutoSize = true, Enabled = false, Text = "⏸ 暂停" };
+    private readonly Button playbackButton = new() { AutoSize = true, Enabled = false, Text = "‖ 暂停" };
     private readonly Label playbackText = new() { AutoSize = true, Padding = new Padding(4, 5, 0, 0) };
     public event EventHandler? PlaybackToggled;
 
@@ -299,9 +299,9 @@ internal sealed class DeviceWindow : Form
         snapshot = value;
         playback = media;
         var action = MediaControl.Primary(media);
-        var caption = action.Pause ? "⏸ 暂停" : "▶ 继续播放";
+        var caption = action.Pause ? "‖ 暂停" : "▶ 继续播放";
         var text = action.Targets.Length == 0 ? "没有可暂停的播放" + (media.Phone.State == PhoneLink.Connected ? "" : $" · 安卓手机：{media.Phone.Text}") :
-            string.Join("；", action.Targets.Select(session => session.Label));
+            string.Join("；", action.Targets.Select(session => session.ShortLabel(90)));
         // Assign only on change: the window refreshes five times a second.
         if (playbackButton.Text != caption) playbackButton.Text = caption;
         if (playbackButton.Enabled != action.Targets.Length > 0) playbackButton.Enabled = action.Targets.Length > 0;

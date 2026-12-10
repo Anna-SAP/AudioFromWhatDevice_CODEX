@@ -170,10 +170,30 @@ internal static class AndroidMedia
         ["com.kugou.android"] = "酷狗音乐", ["cn.kuwo.player"] = "酷我音乐", ["com.ximalaya.ting.android"] = "喜马拉雅",
         ["tv.danmaku.bili"] = "哔哩哔哩", ["com.ss.android.ugc.aweme"] = "抖音", ["com.tencent.mm"] = "微信",
         ["com.google.android.youtube"] = "YouTube", ["com.google.android.apps.youtube.music"] = "YouTube Music",
-        ["com.apple.android.music"] = "Apple Music", ["com.android.chrome"] = "Chrome", ["org.videolan.vlc"] = "VLC"
+        ["com.apple.android.music"] = "Apple Music", ["com.android.chrome"] = "Chrome", ["org.videolan.vlc"] = "VLC",
+        ["app.podcast.cosmos"] = "小宇宙", ["fm.qingting.qtradio"] = "蜻蜓FM", ["com.yibasan.lizhifm"] = "荔枝",
+        ["com.luojilab.player"] = "得到", ["com.tencent.weread"] = "微信读书", ["com.luna.music"] = "汽水音乐",
+        ["com.xs.fm"] = "番茄畅听", ["cmccwm.mobilemusic"] = "咪咕音乐", ["com.tencent.qqlive"] = "腾讯视频",
+        ["com.qiyi.video"] = "爱奇艺", ["com.youku.phone"] = "优酷", ["com.xingin.xhs"] = "小红书",
+        ["com.smile.gifmaker"] = "快手", ["com.sec.android.app.music"] = "三星音乐", ["com.audible.application"] = "Audible",
+        ["au.com.shiftyjelly.pocketcasts"] = "Pocket Casts", ["org.mozilla.firefox"] = "Firefox", ["com.microsoft.emmx"] = "Edge"
     };
 
-    public static string AppName(string package) => Apps.GetValueOrDefault(package) ?? package;
+    // Words that end many package names without naming the app: "com.spotify.music", "com.kugou.android".
+    private static readonly HashSet<string> GenericParts = new(StringComparer.OrdinalIgnoreCase)
+        { "android", "app", "apps", "application", "client", "mobile", "phone", "music", "player", "video", "lite", "pro", "free", "hd" };
+
+    // ADB cannot read an app's display name, so an app missing from the table is named by the most
+    // telling part of its package: "com.example.tunes" is "tunes".
+    public static string AppName(string package)
+    {
+        if (Apps.TryGetValue(package, out var name)) return name;
+        var parts = package.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        // Never the leading "com" or "org": it says nothing.
+        for (var index = parts.Length - 1; index > 0; index--)
+            if (!GenericParts.Contains(parts[index])) return parts[index];
+        return package;
+    }
 
     // Sessions come in priority order: the one the media keys reach first leads the list.
     public static AndroidSession[] ParseSessions(string report)
@@ -244,7 +264,8 @@ internal static class AndroidMedia
         name.StartsWith("bt_a2dp", StringComparison.Ordinal) || name.StartsWith("ble_", StringComparison.Ordinal) ||
         name.StartsWith("hearing_aid", StringComparison.Ordinal);
 
-    public static MediaSession? ToSession(AdbDevice device, string output)
+    // The phone's model is part of the name only when asked for: with one phone it is just noise.
+    public static MediaSession? ToSession(AdbDevice device, string output, bool nameDevice = false)
     {
         var split = output.Replace("\r", "").Split(Separator, 2);
         var sessions = ParseSessions(split[0]);
@@ -252,7 +273,7 @@ internal static class AndroidMedia
         var current = sessions.FirstOrDefault(session => session.Playing) ?? sessions.FirstOrDefault();
         if (current is null) return null;
         var (bluetooth, names) = ParseRoute(split.Length > 1 ? split[1] : "");
-        var phone = string.IsNullOrWhiteSpace(device.Model) ? "" : device.Model + " · ";
+        var phone = !nameDevice || string.IsNullOrWhiteSpace(device.Model) ? "" : device.Model + " · ";
         return new("adb:" + device.Serial, MediaOrigin.Phone, phone + AppName(current.Package), current.Playing)
             { Title = current.Title, Artist = current.Artist, ViaBluetooth = bluetooth, BluetoothNames = names };
     }
@@ -329,7 +350,7 @@ internal sealed class AndroidPlayback(AppSettings settings)
                     new(waiting.State == "unauthorized" ? PhoneLink.Unauthorized : PhoneLink.Offline, waiting.Model ?? waiting.Serial);
                 return null;
             }
-            var found = online.Select(device => AndroidMedia.ToSession(device, AdbClient.Shell(device.Serial, AndroidMedia.Query)))
+            var found = online.Select(device => AndroidMedia.ToSession(device, AdbClient.Shell(device.Serial, AndroidMedia.Query), online.Length > 1))
                 .OfType<MediaSession>().ToArray();
             Status = new(PhoneLink.Connected, string.Join("、", online.Select(device => device.Model ?? device.Serial)));
             return found;

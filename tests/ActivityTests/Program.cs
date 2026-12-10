@@ -259,15 +259,28 @@ Check(adbDevices.Length == 3 && adbDevices[0] is { Serial: "R58M12ABCDE", State:
 var phoneOutput = sessionsReport + "\r\n" + AndroidMedia.Separator + "\r\n" + bluetoothRoute.Replace("\n", "\r\n");
 var phoneSession = AndroidMedia.ToSession(adbDevices[0], phoneOutput)!;
 Check(phoneSession is { Key: "adb:R58M12ABCDE", Origin: MediaOrigin.Phone, IsPlaying: true, ViaBluetooth: true, Title: "晴天" } &&
-    phoneSession.BluetoothNames is ["OWS Pro"] && phoneSession.Label == "手机 · SM G991B · 网易云音乐 · 晴天 — 周杰伦",
+    phoneSession.BluetoothNames is ["OWS Pro"] && phoneSession.Label == "手机 · 网易云音乐 · 晴天 — 周杰伦",
     "One phone poll yields the playing app, the track and the Bluetooth output");
-Check(AndroidMedia.ToSession(adbDevices[0], olderReport) is { IsPlaying: true, ViaBluetooth: null, Source: "SM G991B · Spotify" },
+Check(AndroidMedia.ToSession(adbDevices[0], olderReport) is { IsPlaying: true, ViaBluetooth: null, Source: "Spotify" },
     "Without a routing report the phone session is still controllable");
+Check(AndroidMedia.ToSession(adbDevices[0], olderReport, nameDevice: true) is { Source: "SM G991B · Spotify" } &&
+    AndroidMedia.ToSession(adbDevices[1], olderReport, nameDevice: true) is { Source: "Spotify" },
+    "With several phones the model tells them apart, when ADB reports one");
 Check(AndroidMedia.ToSession(adbDevices[0], AndroidMedia.Separator + "\n" + bluetoothRoute) is null, "A phone with no media session offers nothing to pause");
 Check(AndroidMedia.KeyCommand(true).EndsWith("input keyevent 127") && AndroidMedia.KeyCommand(false).EndsWith("input keyevent 126") &&
     AndroidMedia.KeyCommand(true).Contains("dispatch pause") && AndroidMedia.KeyCommand(false).Contains("dispatch play "),
     "Pause and play are sent as discrete keys, never as a toggle that could start playback");
-Check(AndroidMedia.AppName("com.spotify.music") == "Spotify" && AndroidMedia.AppName("com.unknown.player") == "com.unknown.player", "Unknown apps keep their package name");
+Check(AndroidMedia.AppName("com.spotify.music") == "Spotify" && AndroidMedia.AppName("app.podcast.cosmos") == "小宇宙", "Known apps show their own name");
+Check(AndroidMedia.AppName("com.unknown.player") == "unknown" && AndroidMedia.AppName("com.example.tunes") == "tunes" &&
+    AndroidMedia.AppName("io.github.someone.podplayer.android") == "podplayer" && AndroidMedia.AppName("com.android.music") == "com.android.music" &&
+    AndroidMedia.AppName("player") == "player", "Unknown apps are named by the telling part of their package, or the package when none is");
+// The episode title from the reported menu, which stretched it across the screen.
+var episode = phoneSession with { Source = "小宇宙", Title = "Ep170 帕丁森为什么适合007？赵涛为什么好过赞达亚？", Artist = "银河影评" };
+Check(episode.ShortLabel() == "手机 · 小宇宙 · Ep170 帕丁森为什么适合007？赵涛为什么好…" && episode.Label.EndsWith("— 银河影评"),
+    "A long title is cut to the menu width with an ellipsis, and the full label is kept for the tooltip");
+Check(phoneSession.ShortLabel() == phoneSession.Label && MediaControl.Fit("abcdef", 6) == "abcdef" && MediaControl.Fit("abcdefg", 6) == "abcd…" &&
+    MediaControl.Fit("晴天晴天", 6) == "晴天…" && MediaControl.Fit("Song · Artist — Album", 9) == "Song…" && MediaControl.Fit("", 4) == "",
+    "Text that fits is untouched; cut text counts CJK as double width and never ends in a separator");
 
 var localPlaying = new MediaSession("win:Spotify.exe", MediaOrigin.ThisPc, "Spotify", true);
 var localPaused = new MediaSession("win:MSEdge", MediaOrigin.ThisPc, "Edge", false);
@@ -338,6 +351,10 @@ Check(TrayPresentation.Build(withPhone, true, owsLabels, null, Media(phoneSessio
 Check(WindowsMediaApps.Name("Spotify.exe") == "Spotify" && WindowsMediaApps.Name("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") == "SpotifyMusic" &&
     WindowsMediaApps.Name("MSEdge") == "Edge" && WindowsMediaApps.Name("308046B0AF4A39CB") == "Firefox" && WindowsMediaApps.Name("") == "未知应用",
     "Windows session sources get readable names");
+Check(WindowsMediaApps.Name("Comet.QS4PLG7L36JTSDVSNQ5M67CPU.UserData.Profile1") == "Comet" && WindowsMediaApps.Name("com.squirrel.slack.slack") == "slack" &&
+    WindowsMediaApps.Name("Chrome.UserData.Default") == "Chrome" && WindowsMediaApps.Name("foobar2000") == "foobar2000" &&
+    WindowsMediaApps.Name("AnExtremelyLongApplicationIdentifierWithoutDots") == "AnExtremelyLongApplicat…",
+    "Browser profile and installer-style IDs are reduced to the app name, and no name runs on");
 Check(WindowsMediaApps.Origin("Microsoft.YourPhone_8wekyb3d8bbwe!App") == MediaOrigin.Phone && WindowsMediaApps.Origin("Spotify.exe") == MediaOrigin.ThisPc,
     "Only Phone Link sessions count as phone playback among Windows sessions");
 

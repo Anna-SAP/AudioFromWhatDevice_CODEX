@@ -9,7 +9,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>AudioFromWhatDevice</AssemblyName>
-    <Version>0.8.0</Version>
+    <Version>0.8.1</Version>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
 </Project>
