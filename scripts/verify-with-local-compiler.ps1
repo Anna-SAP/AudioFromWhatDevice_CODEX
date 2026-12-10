@@ -1,6 +1,7 @@
 # Optional verification fallback when SDK download is unavailable.
 # Requires PowerShell 7.6+ (bundled Roslyn) and .NET 10 Desktop Runtime x64.
 # This compiles runnable DLLs; it does NOT exercise SDK/MSBuild or self-contained publishing.
+# Without the Windows SDK projection the Windows media sessions are compiled out; phone playback over ADB still works.
 param([string]$RuntimeVersion = '10.0.12')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -45,7 +46,7 @@ function Compile-Local([string]$Name, [string[]]$Files, [bool]$Gui) {
 }
 $sources = @(Get-ChildItem (Join-Path $root 'src\AudioFromWhatDevice') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 Compile-Local 'AudioFromWhatDevice' $sources $true
-Compile-Local 'ActivityTests' @((Join-Path $root 'tests\ActivityTests\Program.cs'), (Join-Path $root 'src\AudioFromWhatDevice\ActivityState.cs'), (Join-Path $root 'src\AudioFromWhatDevice\TrayLabels.cs'), (Join-Path $root 'src\AudioFromWhatDevice\BluetoothDeviceDetector.cs'), (Join-Path $root 'src\AudioFromWhatDevice\StartupRegistration.cs')) $false
+Compile-Local 'ActivityTests' @((Join-Path $root 'tests\ActivityTests\Program.cs'), (Join-Path $root 'src\AudioFromWhatDevice\ActivityState.cs'), (Join-Path $root 'src\AudioFromWhatDevice\TrayLabels.cs'), (Join-Path $root 'src\AudioFromWhatDevice\BluetoothDeviceDetector.cs'), (Join-Path $root 'src\AudioFromWhatDevice\StartupRegistration.cs'), (Join-Path $root 'src\AudioFromWhatDevice\MediaPlayback.cs'), (Join-Path $root 'src\AudioFromWhatDevice\AndroidDebugBridge.cs'), (Join-Path $root 'src\AudioFromWhatDevice\WindowsMediaSessions.cs')) $false
 & dotnet (Join-Path $output 'ActivityTests.dll')
 if ($LASTEXITCODE -ne 0) { throw 'Activity tests failed.' }
 & dotnet (Join-Path $output 'AudioFromWhatDevice.dll') --probe (Join-Path $output 'probe.json')

@@ -125,18 +125,22 @@ internal static class TrayPalette
         <= 20 => "#FFC83D",
         _ => "#FFFFFF"
     };
+
+    public const string PhonePlayingHex = "#FFE14D";
 }
 internal sealed record TrayBadge(string Id, string Text, string Description, TrayBadgeKind Kind)
 {
     public string BackgroundColor => TrayPalette.BackgroundHex(Kind);
     public int? Battery { get; init; }
+    // A phone is playing, possibly through this headset, where the PC's own meter hears nothing.
+    public bool PhonePlaying { get; init; }
 }
 
 internal static class TrayPresentation
 {
     // A single return value and a single NotifyIcon enforce one shell icon in every state.
     public static TrayBadge Build(MonitorSnapshot snapshot, bool stale,
-        IReadOnlyDictionary<string, string> labels, string? previousDeviceId = null)
+        IReadOnlyDictionary<string, string> labels, string? previousDeviceId = null, MediaSnapshot? media = null)
     {
         if (stale || snapshot.Error is not null)
             return new("$status", "!", stale ? "音频数据已过期，正在等待恢复" : snapshot.Error!, TrayBadgeKind.Warning);
@@ -150,18 +154,26 @@ internal static class TrayPresentation
         var playing = available.Where(d => d.Error is null &&
             d.Activity is Activity.Signal or Activity.Recent).ToArray();
         var candidates = playing.Length > 0 ? playing : available;
-        var device = candidates.FirstOrDefault(d => d.Id == snapshot.DefaultOutputId)
+        // With nothing coming from this PC, the headset the phone plays through is the device in use.
+        var phone = MediaControl.PhonePlayback(media);
+        var phoneEndpoint = MediaControl.PhoneOutputEndpoint(media, available);
+        var device = (playing.Length == 0 ? available.FirstOrDefault(d => d.Id == phoneEndpoint && d.Error is null) : null)
+            ?? candidates.FirstOrDefault(d => d.Id == snapshot.DefaultOutputId)
             ?? candidates.FirstOrDefault(d => d.Id == previousDeviceId)
             ?? candidates.FirstOrDefault(d => d.Error is null)
             ?? candidates[0];
         var role = device.Id == snapshot.DefaultOutputId ? " · 系统默认" :
-            playing.Length == 0 ? " · 备用设备" : "";
+            playing.Length == 0 && device.Id != phoneEndpoint ? " · 备用设备" : "";
         var concurrent = playing.Length > 1 ? $" · 另有 {playing.Length - 1} 台输出" : "";
         var kind = device.Error is not null || device.Activity == Activity.Unavailable ? TrayBadgeKind.Warning :
             device.IsBluetooth ? TrayBadgeKind.Bluetooth : TrayBadgeKind.NonBluetooth;
         // Lead with the level: the shell cuts long tooltips, and the icon shows it only as a gauge.
         var battery = device.Battery is int level ? $"电量 {level}% · " : "";
-        return new(device.Id, labels[device.Id], $"{battery}{device.Name} · {device.Status}{role}{concurrent}", kind)
-            { Battery = device.Battery };
+        var status = MediaControl.Status(device, phoneEndpoint);
+        // Ahead of everything else: it is the one thing here the user may want to act on.
+        var external = phone is null || status != device.Status ? "" :
+            phone.ViaBluetooth == true ? "手机蓝牙播放中 · " : "手机播放中 · ";
+        return new(device.Id, labels[device.Id], $"{external}{battery}{device.Name} · {status}{role}{concurrent}", kind)
+            { Battery = device.Battery, PhonePlaying = phone is not null };
     }
 }

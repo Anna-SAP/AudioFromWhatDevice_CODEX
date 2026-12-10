@@ -16,7 +16,7 @@ internal static class TrayBadgeRenderer
         return Math.Clamp(GetSystemMetricsForDpi(49, dpi == 0 ? 96u : dpi), 16, 64);
     }
 
-    public static Bitmap Draw(string text, TrayBadgeKind kind, int size, int? battery = null)
+    public static Bitmap Draw(string text, TrayBadgeKind kind, int size, int? battery = null, bool phonePlaying = false)
     {
         var bitmap = new Bitmap(size, size);
         bitmap.SetResolution(96, 96);
@@ -25,11 +25,20 @@ internal static class TrayBadgeRenderer
         graphics.Clear(ColorTranslator.FromHtml(TrayPalette.BackgroundHex(kind)));
         // Width, not height, limits a label, so the gauge below costs it little or no size.
         var textHeight = battery is int level ? DrawBattery(graphics, level, size) : size;
+        // A yellow bar along the top edge while a phone plays, mirroring the battery along the bottom.
+        // The label keeps its size and moves down by the bar, so the bar never covers it.
+        var top = 0;
+        if (phonePlaying)
+        {
+            top = Math.Max(2, size / 8);
+            using var bar = new SolidBrush(ColorTranslator.FromHtml(TrayPalette.PhonePlayingHex));
+            graphics.FillRectangle(bar, 0, 0, size, top);
+        }
         var rows = text.Length > 3 && text.All(c => c <= 127) ? new[] { text[..2], text[2..] } : new[] { text };
         for (var index = 0; index < rows.Length; index++)
         {
-            var height = textHeight / rows.Length;
-            var area = new Rectangle(0, index * height, size, height);
+            var height = (textHeight - top) / rows.Length;
+            var area = new Rectangle(0, top + index * height, size, height);
             var flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
             var pixels = rows.Length > 1 ? textHeight * .60f : textHeight * .85f;
@@ -64,9 +73,9 @@ internal static class TrayBadgeRenderer
         return body.Y;
     }
 
-    public static Icon Create(string text, TrayBadgeKind kind, int size, int? battery = null)
+    public static Icon Create(string text, TrayBadgeKind kind, int size, int? battery = null, bool phonePlaying = false)
     {
-        using var bitmap = Draw(text, kind, size, battery);
+        using var bitmap = Draw(text, kind, size, battery, phonePlaying);
         var handle = bitmap.GetHicon();
         try
         {
@@ -78,13 +87,14 @@ internal static class TrayBadgeRenderer
 
     internal static void WritePreview(string path)
     {
-        (string Text, TrayBadgeKind Kind, int? Battery)[] samples =
+        (string Text, TrayBadgeKind Kind, int? Battery, bool Phone)[] samples =
         [
-            ("RT", TrayBadgeKind.NonBluetooth, null), ("HE", TrayBadgeKind.Bluetooth, null),
-            ("XM5", TrayBadgeKind.Bluetooth, null), ("耳机", TrayBadgeKind.Bluetooth, null),
-            ("音箱", TrayBadgeKind.NonBluetooth, null), ("—", TrayBadgeKind.NoDevices, null), ("!", TrayBadgeKind.Warning, null),
-            ("XM5", TrayBadgeKind.Bluetooth, 81), ("耳机", TrayBadgeKind.Bluetooth, 100), ("AB12", TrayBadgeKind.Bluetooth, 45),
-            ("HE", TrayBadgeKind.Bluetooth, 18), ("XM5", TrayBadgeKind.Bluetooth, 7), ("XM5", TrayBadgeKind.Warning, 60)
+            ("RT", TrayBadgeKind.NonBluetooth, null, false), ("HE", TrayBadgeKind.Bluetooth, null, false),
+            ("XM5", TrayBadgeKind.Bluetooth, null, false), ("耳机", TrayBadgeKind.Bluetooth, null, false),
+            ("音箱", TrayBadgeKind.NonBluetooth, null, false), ("—", TrayBadgeKind.NoDevices, null, false), ("!", TrayBadgeKind.Warning, null, false),
+            ("XM5", TrayBadgeKind.Bluetooth, 81, false), ("耳机", TrayBadgeKind.Bluetooth, 100, false), ("AB12", TrayBadgeKind.Bluetooth, 45, false),
+            ("HE", TrayBadgeKind.Bluetooth, 18, false), ("XM5", TrayBadgeKind.Bluetooth, 7, false), ("XM5", TrayBadgeKind.Warning, 60, false),
+            ("OP", TrayBadgeKind.Bluetooth, 90, true), ("耳机", TrayBadgeKind.Bluetooth, null, true), ("RT", TrayBadgeKind.NonBluetooth, null, true)
         ];
         using var board = new Bitmap(85 + samples.Length * 80, 210);
         board.SetResolution(96, 96);
@@ -97,10 +107,10 @@ internal static class TrayBadgeRenderer
             graphics.DrawString($"{size}px", font, Brushes.Black, 10, row * 65 + 18);
             for (var col = 0; col < samples.Length; col++)
             {
-                var (text, kind, battery) = samples[col];
-                using var tile = Draw(text, kind, size, battery);
+                var (text, kind, battery, phone) = samples[col];
+                using var tile = Draw(text, kind, size, battery, phone);
                 graphics.DrawImageUnscaled(tile, 85 + col * 80, row * 65 + 8);
-                graphics.DrawString(battery is int level ? $"{text} {level}%" : text, font, Brushes.Black, 80 + col * 80, row * 65 + 42);
+                graphics.DrawString((phone ? "▶" : "") + (battery is int level ? $"{text} {level}%" : text), font, Brushes.Black, 80 + col * 80, row * 65 + 42);
             }
         }
         board.Save(Path.GetFullPath(path), System.Drawing.Imaging.ImageFormat.Png);
@@ -111,19 +121,23 @@ internal sealed class TraySlot : IDisposable
 {
     private readonly NotifyIcon icon;
     private Icon? image;
-    private (string Text, TrayBadgeKind Kind, int? Battery, int Size)? appearance;
-    public TraySlot(ContextMenuStrip menu, Action click)
+    private (string Text, TrayBadgeKind Kind, int? Battery, bool PhonePlaying, int Size)? appearance;
+    public TraySlot(ContextMenuStrip menu, Action click, Action middleClick)
     {
         icon = new NotifyIcon { ContextMenuStrip = menu };
-        icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) click(); };
+        icon.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) click();
+            else if (e.Button == MouseButtons.Middle) middleClick();
+        };
     }
 
     public void Show(TrayBadge badge, int size)
     {
-        var next = (badge.Text, badge.Kind, badge.Battery, size);
+        var next = (badge.Text, badge.Kind, badge.Battery, badge.PhonePlaying, size);
         if (appearance != next)
         {
-            var replacement = TrayBadgeRenderer.Create(badge.Text, badge.Kind, size, badge.Battery);
+            var replacement = TrayBadgeRenderer.Create(badge.Text, badge.Kind, size, badge.Battery, badge.PhonePlaying);
             icon.Icon = replacement;
             image?.Dispose();
             image = replacement;

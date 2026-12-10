@@ -1,5 +1,38 @@
 # AudioFromWhatDevice
 
+## v0.8：识别手机上的播放，并在托盘暂停/继续
+
+蓝牙耳机同时连着这台电脑和一部安卓手机时，手机上的播放现在能被识别，并可在托盘上暂停和继续：
+
+- **识别**：手机正在播放、且声音送往这副耳机时，悬浮提示由“已连接 · 未检测到信号”改为“正在播放手机内容”，例如 `OP · 电量 90% · 耳机 (OWS Pro) · 正在播放手机内容 · 系统默认`；图标顶部出现一条黄色横条。电脑没有输出时，即使这副耳机不是系统默认设备，图标也会显示它。
+- **暂停/继续**：右键菜单最上方列出每一个播放来源（手机、本机各应用），点击即暂停或继续；**中键单击托盘图标**一步暂停所有正在播放的内容，再点一次恢复刚才暂停的那些；设备列表窗口顶部有同样的按钮。无论声音来自手机还是这台电脑，都能在托盘上立即让耳机安静下来。
+- 中键只会恢复它自己暂停的内容，不会启动你没有在这里暂停过的播放；暂停和播放作为两个独立的按键发送，不使用可能误触发播放的“播放/暂停”切换键。
+
+### 为什么需要 ADB
+
+手机把声音直接发给耳机，这条蓝牙链路不经过电脑，电脑的音频电平里看不到它；蓝牙协议也不允许电脑通过耳机去暂停另一台设备。按微软的说明，Phone Link 的手机播放控制只在它自己的窗口里，键盘媒体键也不会转发给它，即没有接入 Windows 的媒体会话（若今后接入，程序会把它的会话归为“手机”）。因此程序通过 Android 调试桥（ADB）直接询问手机：正在播放什么（`dumpsys media_session`）、音乐流送往哪个输出设备及其名称（`dumpsys audio`），并发送暂停/播放键（`cmd media_session dispatch`，旧系统回退到 `input keyevent`）。手机上不需要安装任何应用。
+
+本机应用的播放通过 Windows 媒体会话（`GlobalSystemMediaTransportControlsSessionManager`，即键盘媒体键和快速设置播放器背后的接口）读取和控制。
+
+### 设置步骤
+
+1. 电脑：下载 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)，把 `adb.exe` 所在文件夹加入 PATH，或把 `platform-tools` 文件夹放在本程序旁边。
+2. 手机：设置 › 关于手机，连点“版本号”打开开发者选项，再打开“USB 调试”。
+3. 用数据线连接电脑，在手机弹出的对话框中勾选“始终允许”并确定。右键菜单中的“安卓手机：已连接 …”表示可以使用。
+4. 不想一直插线：连着线时执行 `adb tcpip 5555`，然后在右键菜单“安卓手机…”窗口中填写 `手机IP:5555` 并保存，之后同一 Wi-Fi 下程序会自动重连（手机重启后需重做这一步）。Android 11 及以上也可改用“无线调试”配对（`adb pair`）。
+
+程序找到 `adb.exe` 且 ADB 服务未运行时，会执行一次 `adb start-server`；该服务与平时使用 adb 命令时一样常驻后台。可在“安卓手机…”窗口取消勾选以关闭手机检测。设置保存在 `%LOCALAPPDATA%\AudioFromWhatDevice\settings.json`，其中的 `AdbPath` 可指定 `adb.exe` 的完整路径。
+
+### 判定方式与边界
+
+- 手机每 3 秒查询一次；暂停/继续后界面立即更新，约 1 秒后再向手机确认。
+- “正在播放手机内容”要求三项同时成立：手机有正在播放的媒体会话、手机的音乐流送往蓝牙输出、该输出的名称与这台电脑上某个蓝牙端点的名称吻合（如手机上的“OWS Pro”与 Windows 的“耳机 (OWS Pro)”）。名称不吻合或手机未报告名称时，只在悬浮提示开头注明“手机蓝牙播放中”或“手机播放中”，不会把播放归到这副耳机上。手机用自带扬声器外放时不作标记，但仍可在菜单中暂停。
+- 电脑自身有输出时，图标仍优先显示电脑实际输出的设备，悬浮提示开头注明手机也在播放。
+- 暂停键由手机交给当前的媒体会话处理；个别不响应媒体键的应用无法由此暂停。
+- 本机应用只有接入了 Windows 媒体会话的才会出现在列表中（浏览器、Spotify、媒体播放器等）；游戏等没有媒体会话的声音无法由此暂停。
+
+2026-12-10 验证（开发环境为 Linux，尚未在 Windows 实机上运行）：使用 .NET SDK 10.0.405 以 Windows 为目标编译应用与测试工程无警告，并成功发布自包含单文件 EXE（约 135 MiB，比 0.7 增加的部分是 Windows SDK 投影）；134 项检查中与平台无关的 127 项通过，其余 7 项为需要 Windows 注册表和 PnP 的既有检查。ADB 链路用真实的 ADB 服务（platform-tools 37.0.3）加一个模拟手机端到端验证：自动启动服务、按地址连接、读取播放与蓝牙输出名称、暂停、继续，手机端收到的命令与预期一致。`dumpsys` 的输出格式对照 AOSP 源码（Android 11 与主线）核对。**尚未验证**：真实手机与真实耳机、Windows 媒体会话的读取与控制、新增窗口和图标横条的实际显示；首次使用时请先核对“安卓手机…”窗口中的状态，如与实际不符，`--probe` 生成的 `.media.json` 可用于排查。发布版本为 0.8.0。
+
 ## v0.7：托盘图标直接显示蓝牙耳机电量
 
 托盘图标显示的是蓝牙耳机时（正在输出，或空闲时为系统默认设备），图标底部会出现一节电池，填充长度即剩余电量；简称保持原有字号。电池右端的正极凸头用来与音量/电平条区分。电量 20% 及以下时电池变为琥珀色，10% 及以下变为红色。悬浮提示以“电量 79%”开头，避免被系统截断；右键菜单和设备列表新增的“电量”列显示具体数值。
@@ -24,7 +57,7 @@
 
 2026-09-26 验证：64 项检查通过，覆盖三设备启动、默认设备切换、非默认设备实际播放、静默、静音、零音量、断开重连、同时输出、同名设备与简称保存。真实单文件 EXE 在无音频和正在播放时均只显示一个绿色 RT 图标，对应系统默认的 Realtek 扬声器；MagicMic 未增加托盘图标。自包含运行时和退出验证通过。发布版本为 0.5.0。
 
-**可直接运行：双击项目根目录的 AudioFromWhatDevice.exe。** Windows 11 x64 单文件版（约 111 MiB），包含 .NET 运行时，无需安装 SDK 或 .NET。启动后在系统托盘中显示；左键查看设备，右键菜单可设置开机启动、查看关于或退出。
+**可直接运行：双击项目根目录的 AudioFromWhatDevice.exe。** Windows 11 x64 单文件版（约 135 MiB），包含 .NET 运行时，无需安装 SDK 或 .NET。启动后在系统托盘中显示；左键查看设备，右键菜单可暂停/继续播放、设置开机启动、查看关于或退出，中键暂停或继续播放。
 
 2026-09-26：已使用 .NET SDK 10.0.401 正式发布并通过独立 EXE 启动、真实音频读取、托盘退出及内嵌运行时验证。
 
@@ -41,7 +74,7 @@ Windows 11 音频输出设备监测示例。启动后驻留系统托盘；左键
 | Python / pycaw / pystray | 适合快速验证；最终分发还需处理 Python、COM、GUI 事件循环和打包依赖。 |
 | C++ / Win32 | 能直接调用相同音频 API、精细控制资源；开发和维护成本更高。 |
 
-.NET 10 是当前受支持的 LTS，支持期至 2028 年 11 月。参见 [Microsoft .NET 支持策略](https://dotnet.microsoft.com/en-us/platform/support/policy)。本项目直接声明所需 COM 接口，没有第三方 NuGet 包。也可以用 NAudio 封装这些接口，但应固定版本并核对对应版本 API。
+.NET 10 是当前受支持的 LTS，支持期至 2028 年 11 月。参见 [Microsoft .NET 支持策略](https://dotnet.microsoft.com/en-us/platform/support/policy)。本项目直接声明所需 Core Audio COM 接口，没有第三方 NuGet 包；Windows 媒体会话使用 .NET SDK 自带的 Windows SDK 投影（目标框架 `net10.0-windows10.0.19041.0`）。也可以用 NAudio 封装这些接口，但应固定版本并核对对应版本 API。
 
 ## 检测原理
 
@@ -82,14 +115,18 @@ IMMDeviceEnumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
 | 文件 | 内容 |
 | --- | --- |
 | `src/AudioFromWhatDevice/Program.cs` | STA 入口、单实例、Application.Run、诊断参数 |
-| `src/AudioFromWhatDevice/TrayApplicationContext.cs` | 唯一文字图标、右键菜单（开机启动、关于）、设备窗口与简称设置 |
+| `src/AudioFromWhatDevice/TrayApplicationContext.cs` | 唯一文字图标、右键菜单（暂停/继续、开机启动、关于）、设备窗口与简称设置、安卓手机设置窗口 |
 | `src/AudioFromWhatDevice/StartupRegistration.cs` | 开机启动：当前用户 Run 注册表项，识别任务管理器中的禁用状态 |
-| `src/AudioFromWhatDevice/TrayBadgeRenderer.cs` | DPI 感知的文字图标与底部电量电池绘制、图标资源复用与释放 |
+| `src/AudioFromWhatDevice/TrayBadgeRenderer.cs` | DPI 感知的文字图标、底部电量电池与顶部手机播放横条绘制、图标资源复用与释放 |
 | `src/AudioFromWhatDevice/TrayLabels.cs` | 自动简称、同名冲突消解、按设备 ID 保存设置、托盘显示状态 |
 | `src/AudioFromWhatDevice/AudioMonitor.cs` | MTA 采样、端点枚举、电平/静音读取、通知注册和恢复 |
 | `src/AudioFromWhatDevice/BluetoothDeviceDetector.cs` | 蓝牙枚举器识别、PnP 父节点查询、按 Container ID 读取电量 |
 | `src/AudioFromWhatDevice/CoreAudioInterop.cs` | 所需原生 COM 接口、GUID、PROPVARIANT 生命周期 |
 | `src/AudioFromWhatDevice/ActivityState.cs` | 阈值、保持、静音状态、按端点区分的快照 |
+| `src/AudioFromWhatDevice/MediaPlayback.cs` | 播放来源模型、一键暂停/继续的规则、手机输出与端点的匹配、用户设置 |
+| `src/AudioFromWhatDevice/AndroidDebugBridge.cs` | ADB 服务的套接字协议、`dumpsys` 报告解析、手机轮询与按键发送 |
+| `src/AudioFromWhatDevice/WindowsMediaSessions.cs` | 本机应用的 Windows 媒体会话读取与暂停/播放 |
+| `src/AudioFromWhatDevice/MediaMonitor.cs` | 播放监测线程：合并手机与本机会话，执行暂停/继续 |
 
 音频采样的核心调用位于 `AudioMonitor.Endpoint.Sample`：
 
@@ -128,7 +165,7 @@ dotnet run --project .\src\AudioFromWhatDevice\AudioFromWhatDevice.csproj
 
 运行后可以在任务栏隐藏图标区域找到托盘图标。可在 Windows 任务栏设置中让它始终显示。
 
-构建脚本先运行 87 项测试，再发布包含 .NET 运行时的单文件 EXE：
+构建脚本先运行 134 项测试，再发布包含 .NET 运行时的单文件 EXE：
 
 ```powershell
 .\build.ps1
@@ -147,13 +184,13 @@ dotnet publish .\src\AudioFromWhatDevice\AudioFromWhatDevice.csproj `
 
 目标电脑无需单独安装 .NET。首轮发布可能需要联网获取运行时包。为了减少文件体积，可执行 `./build.ps1 -FrameworkDependent`，此时目标电脑需要 .NET 10 Desktop Runtime。不要启用裁剪或 NativeAOT；本示例使用传统 COM 互操作和 WinForms。
 
-程序以普通用户权限运行。无需管理员、无需录音权限，不录制音频，也不修改设备路由、音量或静音。
+程序以普通用户权限运行。无需管理员、无需录音权限，不录制音频，也不修改设备路由、音量或静音。唯一会改变播放状态的操作是用户点击的暂停/继续：对本机应用通过 Windows 媒体会话，对手机通过 ADB 发送暂停/播放键。
 
 右键菜单勾选“开机启动”后，登录 Windows 时自动运行：程序在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `AudioFromWhatDevice`，指向当前 EXE，无需管理员权限，可在“设置 › 应用 › 启动”或任务管理器中查看。在那里关闭后菜单同步显示未勾选，在菜单中重新勾选即恢复。移动或更换 EXE 后需重新勾选；取消勾选即删除该项。
 
 ## 准确性边界
 
-1. **检测的是 Windows 端点中的信号，不是耳机振膜的物理发声。** 蓝牙设备本体静音、设备故障、另一台手机的音频等无法仅由电脑端点电平证明。
+1. **检测的是 Windows 端点中的信号，不是耳机振膜的物理发声。** 蓝牙设备本体静音、设备故障等无法仅由电脑端点电平证明。另一台手机送往耳机的音频同样不在端点电平里，需按 v0.8 的说明经 ADB 向手机查询；未连接 ADB 的手机、iPhone 以及其他电脑上的播放仍无法识别。
 2. 电平是端点音量衰减前的信号，因此同时检查端点静音和音量；驱动自身处理、每声道硬件控制等仍有差异。
 3. **独占模式存在限制。** 有硬件电平表时 Core Audio 可在共享/独占模式读取；只有软件电平表时独占播放会返回零。界面显示硬件/软件支持，“未检测到信号”不等于“没有播放”。ASIO 等绕过 Windows 音频引擎的路径不属于本示例保证覆盖范围。
 4. 电平值反映上一设备周期，50 ms 轮询不保证捕捉每个极短提示音；600 ms 保持只能防止已捕获信号闪烁，不能补回漏采样。如要分析所有共享模式音频帧，可扩展为逐端点 WASAPI loopback 捕获并计算能量，但会增加采集成本，仍无法绕开所有独占/硬件限制。
@@ -188,7 +225,7 @@ dotnet .\artifacts\local-validation\AudioFromWhatDevice.dll
 只读诊断参数：
 
 ```powershell
-# 约 1.8 秒后输出所有端点的单次快照并退出
+# 约 1.8 秒后输出所有端点的单次快照并退出；播放来源与手机连接状态写入 probe.json.media.json
 AudioFromWhatDevice.exe --probe .\probe.json
 # 约 2.5 秒后生成托盘菜单与列表数据、保存快照并退出
 AudioFromWhatDevice.exe --smoke .\tray-smoke.json
